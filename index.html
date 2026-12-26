@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Neon Drive 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #070214; font-family: system-ui, -apple-system, sans-serif; color: #fff; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    #hud {
+      position: fixed; top: 14px; left: 14px; right: 14px;
+      display: flex; justify-content: space-between; gap: 10px; pointer-events: none; z-index: 2;
+    }
+    .pill {
+      background: rgba(15, 7, 36, 0.72); border: 1px solid rgba(255, 62, 181, 0.55);
+      border-radius: 999px; padding: 8px 14px; font-size: 13px; letter-spacing: 0.06em;
+      box-shadow: 0 0 16px rgba(255, 62, 181, 0.25);
+    }
+    .pill b { color: #38f8ff; }
+
+    #overlay {
+      position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: radial-gradient(circle at center, rgba(20, 6, 52, 0.72), rgba(5, 2, 14, 0.92));
+      z-index: 4; text-align: center; padding: 24px; gap: 16px;
+    }
+    #overlay h1 {
+      font-size: clamp(34px, 8vw, 64px); letter-spacing: 0.12em; text-transform: uppercase;
+      color: #ff4fd8; text-shadow: 0 0 24px rgba(255, 79, 216, 0.85), 0 0 48px rgba(56, 248, 255, 0.45);
+    }
+    #overlay p { max-width: 420px; color: #d8c8ff; font-size: 15px; line-height: 1.45; }
+    #driveBtn {
+      border: 0; border-radius: 999px; padding: 15px 42px; font-size: 18px; font-weight: 800;
+      letter-spacing: 0.14em; color: #090418; cursor: pointer;
+      background: linear-gradient(90deg, #38f8ff, #ff4fd8);
+      box-shadow: 0 0 28px rgba(56, 248, 255, 0.55);
+    }
+
+    #controls {
+      position: fixed; left: 16px; right: 16px; bottom: 18px;
+      display: flex; justify-content: space-between; z-index: 3; pointer-events: none;
+    }
+    .steer {
+      width: 84px; height: 68px; border-radius: 18px; pointer-events: auto;
+      border: 1.5px solid rgba(56, 248, 255, 0.65); background: rgba(12, 6, 32, 0.68);
+      color: #38f8ff; font-size: 26px; display: grid; place-items: center;
+      backdrop-filter: blur(6px);
+    }
+    .steer:active { background: rgba(56, 248, 255, 0.25); transform: scale(0.96); }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="pill">SCORE <b id="score">0</b></div>
+    <div class="pill">BEST <b id="best">0</b></div>
+    <div class="pill">SPEED <b id="speed">1.0x</b></div>
+  </div>
+
+  <div id="overlay">
+    <h1 id="title">Neon Drive</h1>
+    <p id="subtitle">Dodge the oncoming blocks. Use ◀ / ▶ or A / D / Arrow keys to steer.</p>
+    <button id="driveBtn">DRIVE</button>
+  </div>
+
+  <div id="controls">
+    <button class="steer" id="leftBtn" aria-label="Steer Left">◀</button>
+    <button class="steer" id="rightBtn" aria-label="Steer Right">▶</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x09031a, 0.018);
+
+    const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, 220);
+    camera.position.set(0, 3.6, 8.5);
+    camera.lookAt(0, 1.2, -18);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0x9b6bff, 1.2));
+    const dirLight = new THREE.DirectionalLight(0x38f8ff, 1.6);
+    dirLight.position.set(6, 14, 8);
+    scene.add(dirLight);
+
+    // Synthwave sun
+    const sun = new THREE.Mesh(
+      new THREE.CircleGeometry(18, 40),
+      new THREE.MeshBasicMaterial({ color: 0xff3ea5 })
+    );
+    sun.position.set(0, 11, -125);
+    scene.add(sun);
+
+    // Road + scrolling grid
+    const roadWidth = 11;
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(roadWidth, 240),
+      new THREE.MeshStandardMaterial({ color: 0x120629, roughness: 0.5, metalness: 0.2 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.position.z = -90;
+    scene.add(road);
+
+    const grid = new THREE.GridHelper(240, 60, 0xff3ea5, 0x6d28ff);
+    grid.scale.x = roadWidth / 240;
+    grid.position.set(0, 0.03, -90);
+    scene.add(grid);
+
+    // Neon rails
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.35, 240),
+        new THREE.MeshBasicMaterial({ color: side < 0 ? 0x38f8ff : 0xff4fd8 })
+      );
+      rail.position.set(side * (roadWidth / 2), 0.18, -90);
+      scene.add(rail);
+    }
+
+    // Player car
+    const car = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 0.65, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0x1b103a, metalness: 0.7, roughness: 0.2 })
+    );
+    body.position.y = 0.65;
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.25, 0.5, 1.5),
+      new THREE.MeshStandardMaterial({ color: 0x38f8ff, emissive: 0x0f5c7a, roughness: 0.15 })
+    );
+    cabin.position.set(0, 1.15, -0.15);
+    car.add(body, cabin);
+    scene.add(car);
+
+    // Obstacles
+    const obstacles = [];
+    const obsGeo = new THREE.BoxGeometry(1.85, 1.85, 1.85);
+    const lanes = [-3.6, -1.2, 1.2, 3.6];
+
+    function spawnObstacle() {
+      const mat = new THREE.MeshStandardMaterial({
+        color: Math.random() > 0.5 ? 0xff2e93 : 0x38f8ff,
+        emissive: 0x1c0838,
+        roughness: 0.3
+      });
+      const mesh = new THREE.Mesh(obsGeo, mat);
+      mesh.position.set(lanes[Math.floor(Math.random() * lanes.length)], 0.95, -115 - Math.random() * 25);
+      scene.add(mesh);
+      obstacles.push(mesh);
+    }
+
+    // Input
+    const keys = { left: false, right: false };
+    addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+    });
+    addEventListener('keyup', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+    });
+
+    const bindHold = (el, side) => {
+      const on = e => { e.preventDefault(); keys[side] = true; };
+      const off = () => { keys[side] = false; };
+      el.addEventListener('pointerdown', on);
+      el.addEventListener('pointerup', off);
+      el.addEventListener('pointerleave', off);
+      el.addEventListener('pointercancel', off);
+    };
+    bindHold(document.getElementById('leftBtn'), 'left');
+    bindHold(document.getElementById('rightBtn'), 'right');
+
+    // Game state
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const speedEl = document.getElementById('speed');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const subtitleEl = document.getElementById('subtitle');
+    const driveBtn = document.getElementById('driveBtn');
+
+    let best = Number(localStorage.getItem('neon_drive_best') || 0);
+    bestEl.textContent = best;
+
+    let running = false;
+    let score = 0;
+    let speed = 1;
+    let spawnTimer = 0;
+    let lastTime = performance.now();
+
+    function resetGame() {
+      for (const o of obstacles) scene.remove(o);
+      obstacles.length = 0;
+      car.position.x = 0;
+      score = 0;
+      speed = 1;
+      spawnTimer = 0;
+      running = true;
+      overlay.style.display = 'none';
+    }
+
+    driveBtn.addEventListener('click', resetGame);
+
+    function gameOver() {
+      running = false;
+      if (score > best) {
+        best = Math.floor(score);
+        localStorage.setItem('neon_drive_best', String(best));
+        bestEl.textContent = best;
+      }
+      titleEl.textContent = 'Wrecked';
+      subtitleEl.textContent = `Score: ${Math.floor(score)} · Best: ${best}`;
+      driveBtn.textContent = 'DRIVE AGAIN';
+      overlay.style.display = 'flex';
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      if (running) {
+        speed = Math.min(2.6, 1 + score * 0.004);
+        score += dt * 18 * speed;
+        scoreEl.textContent = Math.floor(score);
+        speedEl.textContent = `${speed.toFixed(1)}x`;
+
+        const steerDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+        car.position.x = THREE.MathUtils.clamp(car.position.x + steerDir * 9.5 * dt, -4.2, 4.2);
+        car.rotation.z = THREE.MathUtils.lerp(car.rotation.z, -steerDir * 0.16, 0.2);
+
+        grid.position.z = -90 + ((score * 0.85) % 4);
+
+        spawnTimer -= dt * speed;
+        if (spawnTimer <= 0) {
+          spawnObstacle();
+          spawnTimer = 0.68;
+        }
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const o = obstacles[i];
+          o.position.z += 44 * speed * dt;
+          if (Math.abs(o.position.z - car.position.z) < 2.1 && Math.abs(o.position.x - car.position.x) < 1.55) {
+            gameOver();
+            break;
+          }
+          if (o.position.z > 14) {
+            scene.remove(o);
+            obstacles.splice(i, 1);
+          }
+        }
+      } else {
+        car.rotation.z = THREE.MathUtils.lerp(car.rotation.z, 0, 0.15);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
